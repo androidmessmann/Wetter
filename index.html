@@ -540,7 +540,8 @@ function renderYesterday() {
   if (dT == null) return;
   if (Math.abs(dT) < 1 && (dA == null || Math.abs(dA) < 1)) line1 = "Jetzt <b>etwa so warm wie gestern</b> um diese Zeit";
   else {
-    line1 = "Jetzt <b>" + (fmt(dT, "wärmer", "kälter") || "gleich warm") + "</b> als gestern um diese Zeit";
+    const t = fmt(dT, "wärmer", "kälter");
+    line1 = t ? "Jetzt <b>" + t + "</b> als gestern um diese Zeit" : "Jetzt <b>etwa gleich warm</b> wie gestern um diese Zeit";
     if (dA != null && Math.abs(dA - dT) >= 2 && Math.abs(dA) >= 1) line1 += ", gefühlt <b>" + fmt(dA, "wärmer", "kälter") + "</b>";
   }
   // 2) Tag im Vergleich: Höchstwert, Sonne, Regen, Wind
