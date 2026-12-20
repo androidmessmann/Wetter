@@ -102,6 +102,28 @@ body.menu #scrim{opacity:1;pointer-events:auto}
 @media (max-width:560px){#frog{right:8px;top:14px;height:165px}.now{padding-right:80px}}
 #warn{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .chip{background:var(--accent);color:#fff;border-radius:20px;padding:3px 10px;font-size:12px;font-weight:600}
+/* DWD-Warnbanner: nur sichtbar, wenn eine amtliche Warnung anliegt */
+#alerts:empty{display:none}
+#alerts{margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
+.alert{border-radius:14px;box-shadow:var(--shadow);overflow:hidden;color:#fff;background:var(--lvl)}
+.alert.l1{--lvl:#e0b400;color:#1d1a00}.alert.l2{--lvl:#f07800}.alert.l3{--lvl:#d62828}.alert.l4{--lvl:#8e2ca0}
+.alert>button.head{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px 10px 14px;cursor:pointer}
+.alert .ico{font-size:20px;line-height:1}
+.alert .txt{flex:1;min-width:0}
+.alert .txt b{display:block;font-size:15px}
+.alert .txt small{opacity:.9;font-size:12.5px}
+.alert .more{font-size:13px;opacity:.9;white-space:nowrap}
+.alert .x{all:unset;cursor:pointer;width:30px;height:30px;border-radius:9px;text-align:center;line-height:30px;font-size:15px;background:rgba(255,255,255,.22);flex:none}
+.alert.l1 .x{background:rgba(0,0,0,.1)}
+.alert .body{display:none;padding:0 14px 12px;font-size:13.5px;line-height:1.5}
+.alert.open .body{display:block}
+.alert .body p{margin:6px 0 0}
+.alert .body .src{opacity:.8;font-size:12px}
+/* Gestern vs. Heute */
+#yday{position:relative;z-index:2;margin-top:10px;max-width:440px;background:rgba(0,0,0,.22);backdrop-filter:blur(4px);border-radius:12px;padding:7px 11px;font-size:13px;line-height:1.45;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+#yday:empty{display:none}
+#yday b{font-weight:600}
+#yday .tip{display:block;margin-top:2px;opacity:.95}
 /* tabs */
 .tabs{display:flex;gap:6px;margin:18px 0 12px;flex-wrap:wrap;overflow-x:auto;scrollbar-width:none}
 #obsSrc{font-size:12px;opacity:.85;margin-top:3px;text-shadow:0 1px 3px rgba(0,0,0,.4);max-width:180px}
@@ -244,6 +266,7 @@ body.kompakt.festerort #favBtn{display:none}
 </aside>
 
 <main id="main"><div class="wrap">
+  <div id="alerts" aria-live="polite"></div>
   <header class="brand"><svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" style="fill:var(--accent)"/><g stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none"><circle cx="30" cy="17" r="6"/><path d="M30 5.5v3M39.2 8.8l-2.1 2.1M41.5 17h-3M20.8 8.8l2.1 2.1"/></g><path d="M13 37h19a7 7 0 0 0 0-14a9.5 9.5 0 0 0-18 3.2A5.4 5.4 0 0 0 13 37z" fill="#fff" style="stroke:var(--accent)" stroke-width="2.6"/></svg><span class="wm">Messmanns <b>Wetter</b></span></header>
   <section id="hero">
     <canvas id="sky"></canvas>
@@ -264,6 +287,7 @@ body.kompakt.festerort #favBtn{display:none}
           </div>
         </div>
         <div id="warn"></div>
+        <div id="yday"></div>
       </div>
       <img id="frog" alt="" src="frosch/standard.png">
       <div class="facts" id="facts"></div>
@@ -371,11 +395,13 @@ async function loadWeather() {
       "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,wind_speed_10m_max,uv_index_max" +
       "&timezone=auto&forecast_days=16";
     // Vorhersage (Open-Meteo) + Messung (DWD über Bright Sky) + Regen 2 h (Buienradar) parallel
-    const [data, obs] = await Promise.all([
+    const [data, obs, yday, alerts] = await Promise.all([
       getJSON(url),
-      loadObs(p).catch(() => null)
+      loadObs(p).catch(() => null),
+      loadYesterday(p).catch(() => null),
+      loadAlerts(p).catch(() => null)
     ]);
-    state.data = data; state.obs = obs;
+    state.data = data; state.obs = obs; state.yday = yday; state.alerts = alerts;
     await mergeProb(data, p).catch(() => {});
     renderHero(); renderView(); refreshFlugTab();
     $("#updated").textContent = "Aktualisiert: " + new Date().toLocaleTimeString("de-DE", {hour:"2-digit", minute:"2-digit"});
@@ -439,6 +465,114 @@ function withObs(cur) {
   } else if (o.condition === "fog") c.weather_code = 45;
   return c;
 }
+/* ================= Amtliche DWD-Warnungen (über Bright Sky) ================= */
+// Nur für Orte in Deutschland; außerhalb liefert Bright Sky keine Warnzelle -> kein Banner.
+async function loadAlerts(p) {
+  const r = await getJSON(`https://api.brightsky.dev/alerts?lat=${p.lat}&lon=${p.lon}&tz=Europe/Berlin`);
+  const now = Date.now(), lvl = { minor: 1, moderate: 2, severe: 3, extreme: 4 };
+  return (r.alerts || [])
+    .filter(a => a.status !== "test" && a.response_type !== "allclear" && (!a.expires || Date.parse(a.expires) > now))
+    .map(a => ({ ...a, lvl: lvl[a.severity] || 1 }))
+    .sort((a, b) => b.lvl - a.lvl || Date.parse(a.onset) - Date.parse(b.onset));
+}
+const ALERT_ICONS = [[/GEWITTER/, "⚡"], [/NEBEL/, "🌫"], [/SCHNEE/, "❄"], [/GLÄTTE|GLATTEIS/, "🧊"], [/FROST/, "🥶"],
+  [/REGEN/, "🌧"], [/TAUWETTER/, "💧"], [/BÖEN|STURM|ORKAN|WIND/, "💨"], [/HITZE/, "🌡"], [/UV/, "☀"]];
+const ALERT_ICON = ev => (ALERT_ICONS.find(([re]) => re.test(String(ev || "").toUpperCase())) || [0, "⚠"])[1];
+function alertWhen(a) {
+  const f = d => new Date(d).toLocaleString("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const started = Date.parse(a.onset) <= Date.now();
+  return (started ? "jetzt" : "ab " + f(a.onset)) + (a.expires ? " bis " + f(a.expires) : "");
+}
+function renderAlerts() {
+  const el = $("#alerts"), list = (state.alerts || []);
+  const hidden = store.get("wetter.alertsHidden", []);
+  const shown = list.filter(a => !hidden.includes(a.alert_id));
+  // Weggeklickte Warnungen vergessen, sobald sie nicht mehr aktuell sind
+  store.set("wetter.alertsHidden", hidden.filter(id => list.some(a => a.alert_id === id)).slice(-50));
+  el.innerHTML = shown.map((a, i) => `
+    <div class="alert l${a.lvl}" data-id="${esc(a.alert_id)}">
+      <button class="head" aria-expanded="false">
+        <span class="ico">${ALERT_ICON(a.event_de)}</span>
+        <span class="txt"><b>${esc(a.headline_de || a.event_de)}</b><small>${esc(alertWhen(a))}</small></span>
+        <span class="more">Details ▾</span>
+        <span class="x" role="button" title="Ausblenden" aria-label="Warnung ausblenden">✕</span>
+      </button>
+      <div class="body">
+        ${a.description_de ? `<p>${esc(a.description_de)}</p>` : ""}
+        ${a.instruction_de ? `<p><b>Hinweis:</b> ${esc(a.instruction_de)}</p>` : ""}
+        <p class="src">Amtliche Warnung des Deutschen Wetterdienstes</p>
+      </div>
+    </div>`).join("");
+}
+$("#alerts").addEventListener("click", e => {
+  const box = e.target.closest(".alert"); if (!box) return;
+  if (e.target.closest(".x")) {
+    store.set("wetter.alertsHidden", [...store.get("wetter.alertsHidden", []), box.dataset.id]);
+    box.remove(); return;
+  }
+  const open = box.classList.toggle("open");
+  box.querySelector(".head").setAttribute("aria-expanded", open);
+  box.querySelector(".more").textContent = open ? "Weniger ▴" : "Details ▾";
+});
+/* ================= Gestern vs. Heute ================= */
+// Eigene kleine Abfrage mit past_days=1: liefert gestern + heute stundenweise,
+// ohne die Tages-/Stundenreihen der Hauptvorhersage zu verschieben.
+async function loadYesterday(p) {
+  return getJSON("https://api.open-meteo.com/v1/forecast?latitude=" + p.lat + "&longitude=" + p.lon +
+    "&hourly=temperature_2m,apparent_temperature" +
+    "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,precipitation_sum,sunshine_duration,wind_gusts_10m_max" +
+    "&timezone=auto&past_days=1&forecast_days=1");
+}
+function renderYesterday() {
+  const el = $("#yday"), y = state.yday, d = state.data;
+  el.innerHTML = "";
+  if (!y || !y.hourly || !y.daily || y.daily.time.length < 2) return;
+  const H = y.hourly, D = y.daily;
+  const iNow = H.time.indexOf(d.current.time.slice(0, 13) + ":00");
+  if (iNow < 24) return;
+  const iY = iNow - 24;                                    // gleiche Uhrzeit gestern
+  const diff = (a, b) => (a == null || b == null) ? null : a - b;
+  const fmt = (v, warm, cold) => Math.abs(v) < 1 ? null : `${Math.abs(Math.round(v))}° ${v > 0 ? warm : cold}`;
+  // 1) Jetzt im Vergleich zur gleichen Uhrzeit gestern
+  const dT = diff(H.temperature_2m[iNow], H.temperature_2m[iY]);
+  const dA = diff(H.apparent_temperature[iNow], H.apparent_temperature[iY]);
+  let line1;
+  if (dT == null) return;
+  if (Math.abs(dT) < 1 && (dA == null || Math.abs(dA) < 1)) line1 = "Jetzt <b>etwa so warm wie gestern</b> um diese Zeit";
+  else {
+    line1 = "Jetzt <b>" + (fmt(dT, "wärmer", "kälter") || "gleich warm") + "</b> als gestern um diese Zeit";
+    if (dA != null && Math.abs(dA - dT) >= 2 && Math.abs(dA) >= 1) line1 += ", gefühlt <b>" + fmt(dA, "wärmer", "kälter") + "</b>";
+  }
+  // 2) Tag im Vergleich: Höchstwert, Sonne, Regen, Wind
+  const parts = [];
+  const mx = D.temperature_2m_max;
+  if (mx[0] != null && mx[1] != null) parts.push(`Höchstwert ${r0(mx[1])}° (gestern ${r0(mx[0])}°)`);
+  const sun = D.sunshine_duration;
+  if (sun && sun[0] != null && sun[1] != null) {
+    const dh = (sun[1] - sun[0]) / 3600;
+    if (dh >= 2) parts.push("sonniger"); else if (dh <= -2) parts.push("trüber");
+  }
+  const pr = D.precipitation_sum, rainT = (pr[1] ?? 0) >= 1, rainY = (pr[0] ?? 0) >= 1;
+  if (rainT && !rainY) parts.push("nasser"); else if (!rainT && rainY) parts.push("trockener");
+  const gu = D.wind_gusts_10m_max;
+  if (gu && gu[0] != null && gu[1] != null) {
+    if (gu[1] - gu[0] >= 20) parts.push("deutlich windiger"); else if (gu[0] - gu[1] >= 20) parts.push("ruhiger");
+  }
+  // 3) Anzieh-Tipp nach gefühlter Tageshöchsttemperatur
+  const am = D.apparent_temperature_max, dDay = diff(am[1], am[0]);
+  let tip = "";
+  if (dDay != null) {
+    if (dDay <= -6) tip = "Deutlich wärmer anziehen als gestern";
+    else if (dDay <= -3) tip = "Eine Schicht mehr als gestern";
+    else if (dDay >= 6) tip = "Deutlich leichter anziehen als gestern";
+    else if (dDay >= 3) tip = "Eine Schicht weniger als gestern";
+    else tip = "Anziehen wie gestern";
+  }
+  if (rainT && !rainY) tip += (tip ? " – und " : "") + "Regenjacke oder Schirm mitnehmen";
+  el.innerHTML = `<span class="l1">${dT >= 1 ? "↑" : dT <= -1 ? "↓" : "↔"} ${line1}.</span>` +
+    (parts.length ? `<br>Heute: ${parts.join(" · ")}` : "") +
+    (tip ? `<span class="tip">👕 ${tip}</span>` : "");
+}
 /* ================= Hero ================= */
 function renderHero() {
   const d = state.data, c = withObs(d.current), p = state.place;
@@ -472,6 +606,8 @@ function renderHero() {
   else if (c.temperature_2m <= 0 && (c.precipitation > 0 || [56,57,66,67].includes(c.weather_code))) chips.push("Glätte möglich");
   if ((dl.uv_index_max[0] ?? 0) >= 8) chips.push("Hoher UV-Index");
   $("#warn").innerHTML = chips.map(x => `<span class="chip">⚠ ${x}</span>`).join("");
+  renderYesterday();
+  renderAlerts();
   $("#favBtn").textContent = state.favs.some(f => samePlace(f, p)) ? "★" : "☆";
   sky.set(w.sky, !!c.is_day);
   const [img, say] = frogFor(c, dl);
