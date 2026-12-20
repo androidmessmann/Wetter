@@ -1013,9 +1013,12 @@ function pvCalc(cfg, datas) {
 }
 // Gutes Zeitfenster für große Verbraucher: zusammenhängende Stunden, in denen der Überschuss
 // (Ertrag minus Grundverbrauch) mindestens den Bedarf des großen Verbrauchers deckt. Heute nur ab jetzt.
+// Mit Batteriespeicher: Der Überschuss lädt zuerst den Akku; das Zeitfenster beginnt erst,
+// wenn der Akku den eingestellten Ladestand erreicht hat.
 function pvWindow(day, from, cfg) {
   const base = cfg.base ?? 0.3, need = cfg.need ?? 2;
-  const hs = day.hours.filter(x => !from || x.start >= from);
+  const cap = cfg.bat > 0 ? cfg.bat : 0, target = cap * (cfg.batMin ?? 90) / 100;
+  let soc = cap * (cfg.batStart ?? 10) / 100, maxSoc = soc, fullAt = cap && soc >= target ? -1 : null, started = false;
   let best = null, run = [];
   const close = () => {
     if (run.length) {
@@ -1025,9 +1028,21 @@ function pvWindow(day, from, cfg) {
     }
     run = [];
   };
-  hs.forEach(x => { if (x.kw - base >= need) run.push(x); else close(); });
+  day.hours.forEach(x => {
+    if (!started && x.kw < 0.05) return;                    // Akkustand "morgens" gilt ab Beginn der Erzeugung
+    started = true;
+    const surplus = x.kw - base, ready = !cap || soc >= target - 1e-6;
+    const use = ready && surplus >= need;
+    if (use && (!from || x.start >= from)) run.push(x); else close();
+    if (cap) {
+      const toBat = use ? surplus - need : surplus;
+      soc = Math.min(cap, Math.max(0, soc + (toBat > 0 ? toBat * 0.95 : toBat)));
+      maxSoc = Math.max(maxSoc, soc);
+      if (fullAt === null && soc >= target - 1e-6) fullAt = x.h + 1;
+    }
+  });
   close();
-  return best;
+  return { win: best, cap, fullAt, maxPct: cap ? maxSoc / cap * 100 : null };
 }
 function pvDayChart(day, maxKw, now, avail) {
   const act = day.hours.filter(x => x.kw > 0.005);
@@ -1051,20 +1066,25 @@ function pvDayChart(day, maxKw, now, avail) {
   return `<div class="pvchart"><svg width="${W}" height="${Ht}" viewBox="0 0 ${W} ${Ht}">${g}</svg></div>`;
 }
 function pvForm(draft) {
+  const de = v => String(v ?? "").replace(".", ",");
   const box = $("#pvCfg");
   const opts = az => PV_DIRS.map(([n, a]) => `<option value="${a}" ${Math.abs(a - az) < 0.1 ? "selected" : ""}>${n} – ${PV_DIRNAME[n]}</option>`).join("");
   box.innerHTML = `<div class="pvcfg">
     ${draft.faces.map((f, i) => `<div class="pvface" data-i="${i}"><b>Dachfläche ${i + 1}</b>
       <label>Ausrichtung <select data-k="az">${opts(f.az)}</select></label>
-      <label>Neigung <input type="text" inputmode="decimal" data-k="tilt" min="0" max="90" step="1" value="${f.tilt}"> °</label>
-      <label>Leistung <input type="text" inputmode="decimal" data-k="kwp" min="0" step="0.01" value="${f.kwp || ""}" placeholder="z. B. 9,8"> kWp</label>
+      <label>Neigung <input type="text" inputmode="decimal" data-k="tilt" min="0" max="90" step="1" value="${de(f.tilt)}"> °</label>
+      <label>Leistung <input type="text" inputmode="decimal" data-k="kwp" min="0" step="0.01" value="${de(f.kwp || "")}" placeholder="z. B. 9,8"> kWp</label>
       ${draft.faces.length > 1 ? `<button class="rm" title="Fläche entfernen">✕</button>` : ""}</div>`).join("")}
     <div class="row"><button class="b" id="pvAdd">+ weitere Dachfläche</button>
-      <label>Systemverluste <input type="text" inputmode="decimal" id="pvLoss" min="0" max="40" step="1" value="${draft.loss}"> %</label>
-      <label>Wechselrichter max. <input type="text" inputmode="decimal" id="pvInv" min="0" step="0.1" value="${draft.inv || ""}" placeholder="optional"> kW</label></div>
+      <label>Systemverluste <input type="text" inputmode="decimal" id="pvLoss" min="0" max="40" step="1" value="${de(draft.loss)}"> %</label>
+      <label>Wechselrichter max. <input type="text" inputmode="decimal" id="pvInv" min="0" step="0.1" value="${de(draft.inv || "")}" placeholder="optional"> kW</label></div>
     <div class="row"><b>Für den Verbrauchs-Tipp:</b>
-      <label>Grundverbrauch Haushalt <input type="text" inputmode="decimal" id="pvBase" min="0" step="0.05" value="${draft.base}"> kW</label>
-      <label>Großer Verbraucher braucht <input type="text" inputmode="decimal" id="pvNeed" min="0.1" step="0.1" value="${draft.need}"> kW</label></div>
+      <label>Grundverbrauch Haushalt <input type="text" inputmode="decimal" id="pvBase" min="0" step="0.05" value="${de(draft.base)}"> kW</label>
+      <label>Großer Verbraucher braucht <input type="text" inputmode="decimal" id="pvNeed" min="0.1" step="0.1" value="${de(draft.need)}"> kW</label></div>
+    <div class="row"><b>Batteriespeicher:</b>
+      <label>Größe <input type="text" inputmode="decimal" id="pvBat" value="${de(draft.bat || "")}" placeholder="keiner"> kWh</label>
+      <label>Erst ab Akkustand <input type="text" inputmode="decimal" id="pvBatMin" value="${de(draft.batMin)}"> %</label>
+      <label>Akkustand morgens ca. <input type="text" inputmode="decimal" id="pvBatStart" value="${de(draft.batStart)}"> %</label></div>
     <div class="row">Standort der Anlage: <b>${esc(draft.loc.name)}</b>
       ${samePlace(draft.loc, state.place) ? "" : `<button class="b" id="pvHere">„${esc(state.place.name)}“ übernehmen</button>`}</div>
     <div class="row"><button class="b pri" id="pvSave">Speichern & berechnen</button>${pvConfig() ? `<button class="b" id="pvCancel">Abbrechen</button>` : ""}
@@ -1072,7 +1092,9 @@ function pvForm(draft) {
     <div class="muted">Ausrichtung = Himmelsrichtung, in die die Module zeigen. Neigung = Dachneigung (flach = 0°). Leistung steht auf dem Datenblatt bzw. der Rechnung (kWp).
       Bei Ost-West-Dächern beide Seiten einzeln eintragen. Systemverluste (Kabel, Wechselrichter, Verschmutzung) liegen meist bei 10–15 %.
       Wechselrichter: Nennleistung in kW, falls kleiner als die Modulleistung (sonst leer lassen).
-      Großer Verbraucher: Waschmaschine/Spülmaschine ca. 2 kW, Trockner ca. 2,5 kW, Wallbox 3,7 kW (1-phasig) bzw. 11 kW.</div></div>`;
+      Großer Verbraucher: Waschmaschine/Spülmaschine ca. 2 kW, Trockner ca. 2,5 kW, Wallbox 3,7 kW (1-phasig) bzw. 11 kW.
+      Batteriespeicher: Der Überschuss lädt zuerst den Akku; das Zeitfenster beginnt erst ab dem eingestellten Akkustand.
+      „Akkustand morgens“ = Ladestand, wenn die Anlage morgens anfängt zu erzeugen (im Winter meist fast leer).</div></div>`;
   const read = () => {
     box.querySelectorAll(".pvface").forEach(r => {
       const f = draft.faces[r.dataset.i];
@@ -1085,6 +1107,9 @@ function pvForm(draft) {
     const inv = num("#pvInv"); draft.inv = inv > 0 ? inv : 0;
     const bs = num("#pvBase"); draft.base = isNaN(bs) ? 0.3 : Math.max(0, bs);
     const nd = num("#pvNeed"); draft.need = nd > 0 ? nd : 2;
+    const bt = num("#pvBat"); draft.bat = bt > 0 ? bt : 0;
+    const bm = num("#pvBatMin"); draft.batMin = isNaN(bm) ? 90 : Math.min(100, Math.max(0, bm));
+    const bs0 = num("#pvBatStart"); draft.batStart = isNaN(bs0) ? 10 : Math.min(100, Math.max(0, bs0));
   };
   box.querySelectorAll(".rm").forEach(b => b.onclick = () => { read(); draft.faces.splice(b.closest(".pvface").dataset.i, 1); pvForm(draft); });
   $("#pvAdd").onclick = () => { read(); if (draft.faces.length < 4) draft.faces.push({ az: 270, tilt: draft.faces[0].tilt, kwp: 0 }); pvForm(draft); };
@@ -1100,7 +1125,7 @@ async function viewPv(editing) {
   const cfg = pvConfig();
   view.innerHTML = `<div class="card"><div class="rhead"><h3>☀ PV-Ertrag – Prognose</h3>${cfg ? `<button class="gear" id="pvSet">⚙ Anlage</button>` : ""}</div>
     <div id="pvCfg"></div><div id="pvBody">${cfg ? `<div class="hint">lädt …</div>` : `<div class="hint">Trage oben deine Anlage ein, dann berechne ich den zu erwartenden Ertrag.</div>`}</div></div>`;
-  const draftOf = c => ({ inv: 0, base: 0.3, need: 2, ...JSON.parse(JSON.stringify(c || { faces: [{ az: 180, tilt: 30, kwp: 0 }], loss: 14,
+  const draftOf = c => ({ inv: 0, base: 0.3, need: 2, bat: 0, batMin: 90, batStart: 10, ...JSON.parse(JSON.stringify(c || { faces: [{ az: 180, tilt: 30, kwp: 0 }], loss: 14,
     loc: { lat: state.place.lat, lon: state.place.lon, name: state.place.name } })) });
   if (!cfg || editing) pvForm(draftOf(cfg));
   if (cfg) $("#pvSet").onclick = () => $("#pvCfg").innerHTML ? ($("#pvCfg").innerHTML = "") : pvForm(draftOf(pvConfig()));
@@ -1116,15 +1141,18 @@ async function viewPv(editing) {
   const maxKw = Math.max(kwpSum * 0.25, ...days.slice(0, 2).flatMap(d => d.hours.map(x => x.kw))) * 1.05;
   const peak = d => d.hours.reduce((m, x) => x.kw > m.kw ? x : m, { kw: 0 });
   const label = (d, k) => k === 0 ? "Heute" : k === 1 ? "Morgen" : WDL[pd(d.day).getDay()].slice(0, 2) + ", " + dShort(d.day);
-  const wT = pvWindow(d0, now, cfg), wM = d1 ? pvWindow(d1, null, cfg) : null;
+  const rT = pvWindow(d0, now, cfg), rM = d1 ? pvWindow(d1, null, cfg) : null, rAll = pvWindow(d0, null, cfg);
+  const wT = rT.win, wM = rM && rM.win;
   const need = cfg.need ?? 2, span = w => `zwischen ${w.a} und ${w.b} Uhr`;
-  const detail = w => `<small>${w.n} Std. mit ≈ ${kwhFmt(w.avg)} kW Überschuss (nach Abzug des Grundverbrauchs) – genug für Verbraucher bis ${kwhFmt(need)} kW.</small>`;
-  const hadToday = d0.hours.some(x => x.start < now && x.kw - (cfg.base ?? 0.3) >= need);
+  const batTxt = r => !r || !r.cap ? "" : r.fullAt === -1 ? `Akku schon morgens über ${cfg.batMin ?? 90} %. `
+    : r.fullAt != null ? `Akku erreicht ${cfg.batMin ?? 90} % voraussichtlich gegen ${r.fullAt} Uhr. ` : `Akku kommt voraussichtlich nur auf ca. ${r0(r.maxPct)} %. `;
+  const detail = (w, r) => `<small>${batTxt(r)}${w.n} Std. mit ≈ ${kwhFmt(w.avg)} kW Überschuss (nach Abzug des Grundverbrauchs) – genug für Verbraucher bis ${kwhFmt(need)} kW.</small>`;
+  const hadToday = !!rAll.win && !wT;
   const verdict = wT
-    ? `<div class="pvgood ok"><span class="big">✅</span><div><b>Heute ist ein gutes Zeitfenster für großen Stromverbrauch ${span(wT)}.</b><br>${detail(wT)}</div></div>`
+    ? `<div class="pvgood ok"><span class="big">✅</span><div><b>Heute ist ein gutes Zeitfenster für großen Stromverbrauch ${span(wT)}.</b><br>${detail(wT, rT)}</div></div>`
     : wM
-    ? `<div class="pvgood"><span class="big">⏳</span><div><b>Heute ${hadToday ? "kein gutes Zeitfenster mehr" : "kein gutes Zeitfenster"} – morgen ${span(wM)}.</b><br>${detail(wM)}</div></div>`
-    : `<div class="pvgood no"><span class="big">☁</span><div><b>Heute und morgen kein gutes Zeitfenster für großen Stromverbrauch.</b><br><small>Der Sonnenstrom reicht voraussichtlich nicht für ${kwhFmt(need)} kW Überschuss.</small></div></div>`;
+    ? `<div class="pvgood"><span class="big">⏳</span><div><b>Heute ${hadToday ? "kein gutes Zeitfenster mehr" : "kein gutes Zeitfenster"} – morgen ${span(wM)}.</b><br>${detail(wM, rM)}</div></div>`
+    : `<div class="pvgood no"><span class="big">☁</span><div><b>Heute und morgen kein gutes Zeitfenster für großen Stromverbrauch.</b><br><small>${rAll.cap ? "Heute: " + batTxt(rAll) + (rM ? "Morgen: " + batTxt(rM) : "") : ""}Der Sonnenstrom reicht voraussichtlich nicht für ${kwhFmt(need)} kW Überschuss${rM && rM.cap ? " bei vollem Akku" : ""}.</small></div></div>`;
   const wins = [[wT, "Heute"], [wM, "Morgen"]].filter(([w]) => w).map(([w, n]) => `<span class="pvwin">${n} ${w.a}–${w.b} Uhr</span>`);
   const faces = cfg.faces.map(f => `${PV_DIRS.find(([, a]) => Math.abs(a - f.az) < 0.1)?.[0] ?? f.az + "°"} ${f.tilt}° ${kwhFmt(f.kwp, 2)} kWp`).join(" + ");
   const maxDay = Math.max(...days.map(d => d.kwh), 0.1);
@@ -1139,7 +1167,7 @@ async function viewPv(editing) {
     <div class="pvday"><h4>Nächste 7 Tage (kWh)</h4><div class="pv7">
       ${days.map((d, k) => `<span>${label(d, k)}</span><div><div class="bar" style="width:${(d.kwh / maxDay * 100).toFixed(1)}%"></div></div><span class="kwh">${kwhFmt(d.kwh)}</span>`).join("")}
     </div></div>
-    <div class="legend"><span>Anlage: ${esc(faces)}${cfg.inv > 0 ? " · Wechselrichter " + kwhFmt(cfg.inv) + " kW" : ""} · ${esc(cfg.loc.name)} · Verluste ${cfg.loss} % · Grundverbrauch ${kwhFmt(cfg.base ?? 0.3, 2)} kW</span>
+    <div class="legend"><span>Anlage: ${esc(faces)}${cfg.inv > 0 ? " · Wechselrichter " + kwhFmt(cfg.inv) + " kW" : ""} · ${esc(cfg.loc.name)} · Verluste ${cfg.loss} % · Grundverbrauch ${kwhFmt(cfg.base ?? 0.3, 2)} kW${cfg.bat > 0 ? ` · Akku ${kwhFmt(cfg.bat)} kWh (ab ${cfg.batMin ?? 90} %, morgens ${cfg.batStart ?? 10} %)` : ""}</span>
       <span>Schätzung aus der Strahlungsvorhersage von Open-Meteo. Verschattung, Schnee auf den Modulen und Wechselrichter-Grenzen sind nicht berücksichtigt.</span></div>`;
 }
 
