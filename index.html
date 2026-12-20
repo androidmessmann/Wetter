@@ -102,6 +102,38 @@ body.menu #scrim{opacity:1;pointer-events:auto}
 @media (max-width:560px){#frog{right:8px;top:14px;height:165px}.now{padding-right:80px}}
 #warn{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .chip{background:var(--accent);color:#fff;border-radius:20px;padding:3px 10px;font-size:12px;font-weight:600}
+/* PV-Ertrag */
+.pvcfg{background:var(--panel2);padding:12px;border-radius:12px;margin-bottom:14px;font-size:13px;display:flex;flex-direction:column;gap:10px}
+.pvface{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.pvface b{min-width:70px}
+.pvcfg label{display:flex;align-items:center;gap:6px}
+.pvcfg input,.pvcfg select{width:76px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit}
+.pvcfg select{width:auto}
+.pvcfg .rm{border:0;background:none;color:var(--muted);font-size:15px;margin-left:auto}
+.pvcfg .rm:hover{color:var(--accent)}
+.pvcfg .row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.pvcfg button.b{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:5px 12px}
+.pvcfg button.b.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.pvsum{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.pvsum>div{background:var(--panel2);border-radius:12px;padding:10px 12px}
+.pvsum span{display:block;font-size:12px;color:var(--muted)}
+.pvsum b{font-size:22px;font-weight:600}
+.pvsum small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.pvgood{display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:12px;background:var(--panel2);border-left:5px solid #f2b01e;margin-bottom:12px;font-size:14px}
+.pvgood.ok{border-left-color:#2fa84f}.pvgood.no{border-left-color:var(--muted)}
+.pvgood .big{font-size:26px;line-height:1}
+.pvgood small{color:var(--muted)}
+.pvwin{background:rgba(242,176,30,.18);color:#b07800;border-radius:14px;padding:3px 10px;font-weight:600;font-size:13px}
+[data-theme="dark"] .pvwin{color:#f2b01e}
+.pvday{margin-top:14px}
+.pvday h4{margin:0 0 4px;font-size:13px;font-weight:600}
+.pvchart{overflow-x:auto}
+.pvchart svg text{fill:var(--muted)}
+.pvchart svg text.v{fill:var(--text)}
+.pv7{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center;font-size:13px;margin-top:6px}
+.pv7 .bar{height:14px;border-radius:7px;background:#f2b01e;min-width:2px}
+.pv7 .kwh{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+@media (max-width:560px){.pvsum b{font-size:18px}.pvsum{gap:6px}.pvsum>div{padding:8px}}
 /* DWD-Warnbanner: nur sichtbar, wenn eine amtliche Warnung anliegt */
 #alerts:empty{display:none}
 #alerts{margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
@@ -300,6 +332,7 @@ body.kompakt.festerort #favBtn{display:none}
     <button data-t="d7">7 Tage</button>
     <button data-t="d16">16 Tage</button>
     <button data-t="radar">Regenradar</button>
+    <button data-t="pv">☀ PV-Ertrag</button>
     <button data-t="flug"><svg class="drone" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M7.5 7.5l3 3M16.5 7.5l-3 3M7.5 16.5l3-3M16.5 16.5l-3-3"/><circle cx="5.5" cy="5.5" r="3.6"/><circle cx="18.5" cy="5.5" r="3.6"/><circle cx="5.5" cy="18.5" r="3.6"/><circle cx="18.5" cy="18.5" r="3.6"/><rect x="9.6" y="9.6" width="4.8" height="4.8" rx="1.3" fill="currentColor"/></g></svg> Flugwetter <i id="flugDot" class="tabdot"></i></button>
   </nav>
 
@@ -638,6 +671,8 @@ const view = $("#view");
 function setTab(t) {
   state.tab = t; store.set("wetter.tab", t);
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  const on = document.querySelector("#tabs button.on"), tabs = $("#tabs");
+  if (on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollTo({ left: on.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2, behavior: "smooth" });
   renderView();
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => setTab(b.dataset.t));
@@ -646,7 +681,7 @@ function renderView() {
   if (!state.data && state.tab !== "radar") return;
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === state.tab));
   if (state.tab !== "radar") radar.detach();
-  ({ today: viewToday, d3: viewD3, d7: viewD7, d16: viewD16, radar: viewRadar, flug: viewFlug })[state.tab]();
+  ({ today: viewToday, d3: viewD3, d7: viewD7, d16: viewD16, radar: viewRadar, flug: viewFlug, pv: viewPv })[state.tab]();
 }
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -929,6 +964,184 @@ function toggleFlugCfg() {
   $("#cfgReset").onclick = () => { store.set("wetter.flug", {}); viewFlug(); };
 }
 
+
+/* ================= PV-Ertrag ================= */
+// Strahlung auf die geneigte Modulfläche (global_tilted_irradiance) von Open-Meteo,
+// je Dachfläche eine Abfrage. Ertrag = kWp × Strahlung/1000 × (1 − Verluste) × Temperaturfaktor.
+const PV_DIRS = ["N","NNO","NO","ONO","O","OSO","SO","SSO","S","SSW","SW","WSW","W","WNW","NW","NNW"].map((n, i) => [n, i * 22.5]);
+const PV_DIRNAME = { N:"Nord", NNO:"Nordnordost", NO:"Nordost", ONO:"Ostnordost", O:"Ost", OSO:"Ostsüdost", SO:"Südost", SSO:"Südsüdost",
+  S:"Süd", SSW:"Südsüdwest", SW:"Südwest", WSW:"Westsüdwest", W:"West", WNW:"Westnordwest", NW:"Nordwest", NNW:"Nordnordwest" };
+const pvCache = {};
+const kwhFmt = (v, d = 1) => v.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+function pvConfig() {
+  const c = store.get("wetter.pv", null);
+  return c && c.faces && c.faces.length ? c : null;
+}
+async function pvLoad(cfg) {
+  const { lat, lon } = cfg.loc;
+  return Promise.all(cfg.faces.map(async f => {
+    const key = [lat, lon, f.az, f.tilt].join("|"), hit = pvCache[key];
+    if (hit && Date.now() - hit.t < 30 * 60e3) return hit.d;
+    const d = await getJSON("https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
+      "&hourly=global_tilted_irradiance,temperature_2m&current=is_day" +
+      "&tilt=" + f.tilt + "&azimuth=" + (f.az - 180) + "&timezone=auto&forecast_days=7");   // Open-Meteo: 0° = Süd, −90° = Ost, 90° = West
+    pvCache[key] = { t: Date.now(), d };
+    return d;
+  }));
+}
+// Stundenwerte sind Mittelwerte der vorangehenden Stunde: Wert um 11:00 = Ertrag 10–11 Uhr
+function pvCalc(cfg, datas) {
+  const base = datas[0], keep = 1 - (cfg.loss ?? 14) / 100;
+  const hours = base.hourly.time.map((t, i) => {
+    const start = new Date(new Date(t).getTime() - 3600e3);
+    const kwRaw = cfg.faces.reduce((sum, f, j) => {
+      const H = datas[j].hourly, g = H.global_tilted_irradiance[i] ?? 0, ta = H.temperature_2m[i] ?? 15;
+      const tf = 1 - 0.004 * Math.max(0, ta + g * 0.03 - 25);       // heiße Module liefern etwas weniger
+      return sum + Math.min(f.kwp, f.kwp * g / 1000 * keep * tf);
+    }, 0);
+    const kw = cfg.inv > 0 ? Math.min(kwRaw, cfg.inv) : kwRaw;           // Wechselrichter begrenzt
+    const day = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
+    return { day, h: start.getHours(), kw, start };
+  });
+  const now = new Date(base.current.time), nowStart = new Date(now); nowStart.setMinutes(0, 0, 0);
+  const days = [];
+  hours.forEach(x => { let d = days.at(-1); if (!d || d.day !== x.day) days.push(d = { day: x.day, hours: [] }); d.hours.push(x); });
+  days.forEach(d => d.kwh = d.hours.reduce((a, x) => a + x.kw, 0));
+  const today = days.find(d => d.day === hours.find(x => x.start >= nowStart)?.day) || days[0];
+  const ti = days.indexOf(today);
+  return { days: days.slice(ti, ti + 7), now: nowStart };
+}
+// Gutes Zeitfenster für große Verbraucher: zusammenhängende Stunden, in denen der Überschuss
+// (Ertrag minus Grundverbrauch) mindestens den Bedarf des großen Verbrauchers deckt. Heute nur ab jetzt.
+function pvWindow(day, from, cfg) {
+  const base = cfg.base ?? 0.3, need = cfg.need ?? 2;
+  const hs = day.hours.filter(x => !from || x.start >= from);
+  let best = null, run = [];
+  const close = () => {
+    if (run.length) {
+      const kwh = run.reduce((a, x) => a + x.kw - base, 0);
+      if (!best || run.length > best.n || (run.length === best.n && kwh > best.kwh))
+        best = { a: run[0].h, b: run.at(-1).h + 1, n: run.length, kwh, avg: kwh / run.length };
+    }
+    run = [];
+  };
+  hs.forEach(x => { if (x.kw - base >= need) run.push(x); else close(); });
+  close();
+  return best;
+}
+function pvDayChart(day, maxKw, now, avail) {
+  const act = day.hours.filter(x => x.kw > 0.005);
+  if (!act.length) return `<div class="muted" style="font-size:13px">Kein nennenswerter Ertrag erwartet.</div>`;
+  const h0 = Math.max(0, act[0].h - 1), h1 = Math.min(23, act.at(-1).h + 1);
+  const hs = day.hours.filter(x => x.h >= h0 && x.h <= h1);
+  const padL = 6, Ht = 150, base = 122;
+  const step = Math.max(13, Math.min(34, ((avail || 600) - padL * 2 - 2) / hs.length)), W = padL * 2 + step * hs.length;
+  const bw = step * 0.66, small = step < 27, tiny = step < 20;
+  const y = v => base - v / maxKw * 96;
+  let g = "";
+  hs.forEach((x, k) => {
+    const cx = padL + k * step + step / 2, isNow = +x.start === +now, past = x.start < now;
+    const top = y(x.kw);
+    if (x.kw > 0.005) g += `<rect x="${cx - bw / 2}" y="${top}" width="${bw}" height="${base - top}" rx="${small ? 3 : 4}" fill="#f2b01e" opacity="${past ? 0.45 : 1}" ${isNow ? 'stroke="var(--accent)" stroke-width="2"' : ""}/>`;
+    if (x.kw >= 0.05 && (!tiny || x.h % 2 === 0)) g += `<text class="v" x="${cx}" y="${top - 5}" text-anchor="middle" font-size="${small ? 8.5 : 10.5}" font-weight="600">${x.kw >= 10 && small ? r0(x.kw) : kwhFmt(x.kw)}</text>`;
+    if (!small || x.h % 2 === 0) g += `<text x="${cx - step / 2}" y="${Ht - 8}" text-anchor="middle" font-size="11">${x.h}</text>`;
+  });
+  if (!small || (h1 + 1) % 2 === 0) g += `<text x="${padL + step * hs.length}" y="${Ht - 8}" text-anchor="middle" font-size="11">${h1 + 1}</text>`;
+  g += `<line x1="${padL}" x2="${W - padL}" y1="${base}" y2="${base}" stroke="var(--line)"/>`;
+  return `<div class="pvchart"><svg width="${W}" height="${Ht}" viewBox="0 0 ${W} ${Ht}">${g}</svg></div>`;
+}
+function pvForm(draft) {
+  const box = $("#pvCfg");
+  const opts = az => PV_DIRS.map(([n, a]) => `<option value="${a}" ${Math.abs(a - az) < 0.1 ? "selected" : ""}>${n} – ${PV_DIRNAME[n]}</option>`).join("");
+  box.innerHTML = `<div class="pvcfg">
+    ${draft.faces.map((f, i) => `<div class="pvface" data-i="${i}"><b>Dachfläche ${i + 1}</b>
+      <label>Ausrichtung <select data-k="az">${opts(f.az)}</select></label>
+      <label>Neigung <input type="text" inputmode="decimal" data-k="tilt" min="0" max="90" step="1" value="${f.tilt}"> °</label>
+      <label>Leistung <input type="text" inputmode="decimal" data-k="kwp" min="0" step="0.01" value="${f.kwp || ""}" placeholder="z. B. 9,8"> kWp</label>
+      ${draft.faces.length > 1 ? `<button class="rm" title="Fläche entfernen">✕</button>` : ""}</div>`).join("")}
+    <div class="row"><button class="b" id="pvAdd">+ weitere Dachfläche</button>
+      <label>Systemverluste <input type="text" inputmode="decimal" id="pvLoss" min="0" max="40" step="1" value="${draft.loss}"> %</label>
+      <label>Wechselrichter max. <input type="text" inputmode="decimal" id="pvInv" min="0" step="0.1" value="${draft.inv || ""}" placeholder="optional"> kW</label></div>
+    <div class="row"><b>Für den Verbrauchs-Tipp:</b>
+      <label>Grundverbrauch Haushalt <input type="text" inputmode="decimal" id="pvBase" min="0" step="0.05" value="${draft.base}"> kW</label>
+      <label>Großer Verbraucher braucht <input type="text" inputmode="decimal" id="pvNeed" min="0.1" step="0.1" value="${draft.need}"> kW</label></div>
+    <div class="row">Standort der Anlage: <b>${esc(draft.loc.name)}</b>
+      ${samePlace(draft.loc, state.place) ? "" : `<button class="b" id="pvHere">„${esc(state.place.name)}“ übernehmen</button>`}</div>
+    <div class="row"><button class="b pri" id="pvSave">Speichern & berechnen</button>${pvConfig() ? `<button class="b" id="pvCancel">Abbrechen</button>` : ""}
+      <span class="muted" id="pvMsg"></span></div>
+    <div class="muted">Ausrichtung = Himmelsrichtung, in die die Module zeigen. Neigung = Dachneigung (flach = 0°). Leistung steht auf dem Datenblatt bzw. der Rechnung (kWp).
+      Bei Ost-West-Dächern beide Seiten einzeln eintragen. Systemverluste (Kabel, Wechselrichter, Verschmutzung) liegen meist bei 10–15 %.
+      Wechselrichter: Nennleistung in kW, falls kleiner als die Modulleistung (sonst leer lassen).
+      Großer Verbraucher: Waschmaschine/Spülmaschine ca. 2 kW, Trockner ca. 2,5 kW, Wallbox 3,7 kW (1-phasig) bzw. 11 kW.</div></div>`;
+  const read = () => {
+    box.querySelectorAll(".pvface").forEach(r => {
+      const f = draft.faces[r.dataset.i];
+      f.az = parseFloat(r.querySelector('[data-k="az"]').value);
+      f.tilt = Math.min(90, Math.max(0, parseFloat(String(r.querySelector('[data-k="tilt"]').value).replace(",", ".")) || 0));
+      f.kwp = parseFloat(String(r.querySelector('[data-k="kwp"]').value).replace(",", ".")) || 0;
+    });
+    const num = id => parseFloat(String($(id).value).replace(",", "."));
+    const l = num("#pvLoss"); draft.loss = isNaN(l) ? 14 : Math.min(40, Math.max(0, l));
+    const inv = num("#pvInv"); draft.inv = inv > 0 ? inv : 0;
+    const bs = num("#pvBase"); draft.base = isNaN(bs) ? 0.3 : Math.max(0, bs);
+    const nd = num("#pvNeed"); draft.need = nd > 0 ? nd : 2;
+  };
+  box.querySelectorAll(".rm").forEach(b => b.onclick = () => { read(); draft.faces.splice(b.closest(".pvface").dataset.i, 1); pvForm(draft); });
+  $("#pvAdd").onclick = () => { read(); if (draft.faces.length < 4) draft.faces.push({ az: 270, tilt: draft.faces[0].tilt, kwp: 0 }); pvForm(draft); };
+  if ($("#pvHere")) $("#pvHere").onclick = () => { read(); draft.loc = { lat: state.place.lat, lon: state.place.lon, name: state.place.name }; pvForm(draft); };
+  if ($("#pvCancel")) $("#pvCancel").onclick = () => viewPv();
+  $("#pvSave").onclick = () => {
+    read();
+    if (!draft.faces.every(f => f.kwp > 0)) { $("#pvMsg").textContent = "Bitte bei jeder Dachfläche die Leistung in kWp eintragen."; return; }
+    store.set("wetter.pv", draft); viewPv();
+  };
+}
+async function viewPv(editing) {
+  const cfg = pvConfig();
+  view.innerHTML = `<div class="card"><div class="rhead"><h3>☀ PV-Ertrag – Prognose</h3>${cfg ? `<button class="gear" id="pvSet">⚙ Anlage</button>` : ""}</div>
+    <div id="pvCfg"></div><div id="pvBody">${cfg ? `<div class="hint">lädt …</div>` : `<div class="hint">Trage oben deine Anlage ein, dann berechne ich den zu erwartenden Ertrag.</div>`}</div></div>`;
+  const draftOf = c => ({ inv: 0, base: 0.3, need: 2, ...JSON.parse(JSON.stringify(c || { faces: [{ az: 180, tilt: 30, kwp: 0 }], loss: 14,
+    loc: { lat: state.place.lat, lon: state.place.lon, name: state.place.name } })) });
+  if (!cfg || editing) pvForm(draftOf(cfg));
+  if (cfg) $("#pvSet").onclick = () => $("#pvCfg").innerHTML ? ($("#pvCfg").innerHTML = "") : pvForm(draftOf(pvConfig()));
+  if (!cfg) return;
+  let res;
+  try { res = pvCalc(cfg, await pvLoad(cfg)); }
+  catch (e) { if (state.tab === "pv") $("#pvBody").innerHTML = `<div class="card err">PV-Prognose konnte nicht geladen werden.<br><small>${esc(e.message)}</small></div>`; return; }
+  if (state.tab !== "pv") return;
+  const { days, now } = res, [d0, d1] = days;
+  const rest = d0.hours.filter(x => x.start >= now).reduce((a, x) => a + x.kw, 0);
+  const week = days.reduce((a, d) => a + d.kwh, 0);
+  const kwpSum = cfg.faces.reduce((a, f) => a + f.kwp, 0);
+  const maxKw = Math.max(kwpSum * 0.25, ...days.slice(0, 2).flatMap(d => d.hours.map(x => x.kw))) * 1.05;
+  const peak = d => d.hours.reduce((m, x) => x.kw > m.kw ? x : m, { kw: 0 });
+  const label = (d, k) => k === 0 ? "Heute" : k === 1 ? "Morgen" : WDL[pd(d.day).getDay()].slice(0, 2) + ", " + dShort(d.day);
+  const wT = pvWindow(d0, now, cfg), wM = d1 ? pvWindow(d1, null, cfg) : null;
+  const need = cfg.need ?? 2, span = w => `zwischen ${w.a} und ${w.b} Uhr`;
+  const detail = w => `<small>${w.n} Std. mit ≈ ${kwhFmt(w.avg)} kW Überschuss (nach Abzug des Grundverbrauchs) – genug für Verbraucher bis ${kwhFmt(need)} kW.</small>`;
+  const hadToday = d0.hours.some(x => x.start < now && x.kw - (cfg.base ?? 0.3) >= need);
+  const verdict = wT
+    ? `<div class="pvgood ok"><span class="big">✅</span><div><b>Heute ist ein gutes Zeitfenster für großen Stromverbrauch ${span(wT)}.</b><br>${detail(wT)}</div></div>`
+    : wM
+    ? `<div class="pvgood"><span class="big">⏳</span><div><b>Heute ${hadToday ? "kein gutes Zeitfenster mehr" : "kein gutes Zeitfenster"} – morgen ${span(wM)}.</b><br>${detail(wM)}</div></div>`
+    : `<div class="pvgood no"><span class="big">☁</span><div><b>Heute und morgen kein gutes Zeitfenster für großen Stromverbrauch.</b><br><small>Der Sonnenstrom reicht voraussichtlich nicht für ${kwhFmt(need)} kW Überschuss.</small></div></div>`;
+  const wins = [[wT, "Heute"], [wM, "Morgen"]].filter(([w]) => w).map(([w, n]) => `<span class="pvwin">${n} ${w.a}–${w.b} Uhr</span>`);
+  const faces = cfg.faces.map(f => `${PV_DIRS.find(([, a]) => Math.abs(a - f.az) < 0.1)?.[0] ?? f.az + "°"} ${f.tilt}° ${kwhFmt(f.kwp, 2)} kWp`).join(" + ");
+  const maxDay = Math.max(...days.map(d => d.kwh), 0.1);
+  $("#pvBody").innerHTML = `${verdict}
+    <div class="pvsum">
+      <div><span>Heute</span><b>${kwhFmt(d0.kwh)} kWh</b><small>davon noch ${kwhFmt(rest)} kWh</small></div>
+      <div><span>Morgen</span><b>${d1 ? kwhFmt(d1.kwh) : "–"} kWh</b><small>${d1 && peak(d1).kw > 0.05 ? "Spitze ≈ " + kwhFmt(peak(d1).kw) + " kW" : "&nbsp;"}</small></div>
+      <div><span>7 Tage</span><b>${kwhFmt(week, 0)} kWh</b><small>Ø ${kwhFmt(week / days.length)} kWh/Tag</small></div>
+    </div>
+    ${wins.length ? `<div class="wins"><b>Gute Zeitfenster</b> ${wins.join("")}</div>` : ""}
+    ${[d0, d1].filter(Boolean).map((d, k) => `<div class="pvday"><h4>${k ? "Morgen" : "Heute"} – Leistung je Stunde (kW)</h4>${pvDayChart(d, maxKw, now, $("#pvBody").clientWidth)}</div>`).join("")}
+    <div class="pvday"><h4>Nächste 7 Tage (kWh)</h4><div class="pv7">
+      ${days.map((d, k) => `<span>${label(d, k)}</span><div><div class="bar" style="width:${(d.kwh / maxDay * 100).toFixed(1)}%"></div></div><span class="kwh">${kwhFmt(d.kwh)}</span>`).join("")}
+    </div></div>
+    <div class="legend"><span>Anlage: ${esc(faces)}${cfg.inv > 0 ? " · Wechselrichter " + kwhFmt(cfg.inv) + " kW" : ""} · ${esc(cfg.loc.name)} · Verluste ${cfg.loss} % · Grundverbrauch ${kwhFmt(cfg.base ?? 0.3, 2)} kW</span>
+      <span>Schätzung aus der Strahlungsvorhersage von Open-Meteo. Verschattung, Schnee auf den Modulen und Wechselrichter-Grenzen sind nicht berücksichtigt.</span></div>`;
+}
 
 const DWD_WMS = "https://maps.dwd.de/geoserver/dwd";
 const M5 = 5 * 60e3;
@@ -1483,7 +1696,7 @@ document.addEventListener("keydown", e => {
    &tab=radar             -> Startansicht: today | d3 | d7 | d16 | radar
    &theme=dark            -> auto | light | dark                                   */
 const URLP = new URLSearchParams(location.search);
-const TABS = ["today", "d3", "d7", "d16", "radar", "flug"];
+const TABS = ["today", "d3", "d7", "d16", "radar", "flug", "pv"];
 if (URLP.has("kompakt")) document.body.classList.add("kompakt");
 if (["auto", "light", "dark"].includes(URLP.get("theme"))) state.theme = URLP.get("theme");
 if (TABS.includes(URLP.get("tab"))) state.tab = URLP.get("tab");
